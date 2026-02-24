@@ -98,6 +98,21 @@ def _tool_icon(name: str) -> str:
     return _TOOL_ICONS.get(name, "\U0001f527")
 
 
+def _chat_key(chat_id: int, key: str) -> str:
+    """Return a user_data key namespaced by chat_id."""
+    return f"chat:{chat_id}:{key}"
+
+
+def _get_chat_data(context: ContextTypes.DEFAULT_TYPE, chat_id: int, key: str, default: Any = None) -> Any:
+    """Read a per-chat value from user_data."""
+    return context.user_data.get(_chat_key(chat_id, key), default)
+
+
+def _set_chat_data(context: ContextTypes.DEFAULT_TYPE, chat_id: int, key: str, value: Any) -> None:
+    """Write a per-chat value into user_data."""
+    context.user_data[_chat_key(chat_id, key)] = value
+
+
 class MessageOrchestrator:
     """Routes messages based on mode. Single entry point for all Telegram updates."""
 
@@ -201,8 +216,8 @@ class MessageOrchestrator:
         if not self._is_within(current_dir, project_root) or not current_dir.is_dir():
             current_dir = project_root
 
-        context.user_data["current_directory"] = current_dir
-        context.user_data["claude_session_id"] = state.get("claude_session_id")
+        _set_chat_data(context, chat.id, "current_directory", current_dir)
+        _set_chat_data(context, chat.id, "claude_session_id", state.get("claude_session_id"))
         context.user_data["_thread_context"] = {
             "chat_id": chat.id,
             "message_thread_id": message_thread_id,
@@ -219,8 +234,9 @@ class MessageOrchestrator:
         if not thread_context:
             return
 
+        chat_id = thread_context["chat_id"]
         project_root = Path(thread_context["project_root"])
-        current_dir = context.user_data.get("current_directory", project_root)
+        current_dir = _get_chat_data(context, chat_id, "current_directory", project_root)
         if not isinstance(current_dir, Path):
             current_dir = Path(str(current_dir))
         current_dir = current_dir.resolve()
@@ -230,7 +246,7 @@ class MessageOrchestrator:
         thread_states = context.user_data.setdefault("thread_state", {})
         thread_states[thread_context["state_key"]] = {
             "current_directory": str(current_dir),
-            "claude_session_id": context.user_data.get("claude_session_id"),
+            "claude_session_id": _get_chat_data(context, chat_id, "claude_session_id"),
             "project_slug": thread_context["project_slug"],
         }
 
@@ -453,8 +469,9 @@ class MessageOrchestrator:
                     return
                 except Exception:
                     sync_line = "\n\n🧵 Topic sync failed. Run /sync_threads to retry."
-        current_dir = context.user_data.get(
-            "current_directory", self.settings.approved_directory
+        chat_id = update.effective_chat.id
+        current_dir = _get_chat_data(
+            context, chat_id, "current_directory", self.settings.approved_directory
         )
         dir_display = f"<code>{current_dir}/</code>"
 
@@ -472,9 +489,10 @@ class MessageOrchestrator:
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
         """Reset session, one-line confirmation."""
-        context.user_data["claude_session_id"] = None
+        chat_id = update.effective_chat.id
+        _set_chat_data(context, chat_id, "claude_session_id", None)
         context.user_data["session_started"] = True
-        context.user_data["force_new_session"] = True
+        _set_chat_data(context, chat_id, "force_new_session", True)
 
         await update.message.reply_text("Session reset. What's next?")
 
@@ -482,12 +500,13 @@ class MessageOrchestrator:
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
         """Compact one-line status, no buttons."""
-        current_dir = context.user_data.get(
-            "current_directory", self.settings.approved_directory
+        chat_id = update.effective_chat.id
+        current_dir = _get_chat_data(
+            context, chat_id, "current_directory", self.settings.approved_directory
         )
         dir_display = str(current_dir)
 
-        session_id = context.user_data.get("claude_session_id")
+        session_id = _get_chat_data(context, chat_id, "claude_session_id")
         session_status = "active" if session_id else "none"
 
         # Cost info
@@ -721,14 +740,15 @@ class MessageOrchestrator:
             )
             return
 
-        current_dir = context.user_data.get(
-            "current_directory", self.settings.approved_directory
+        chat_id = update.effective_chat.id
+        current_dir = _get_chat_data(
+            context, chat_id, "current_directory", self.settings.approved_directory
         )
-        session_id = context.user_data.get("claude_session_id")
+        session_id = _get_chat_data(context, chat_id, "claude_session_id")
 
         # Check if /new was used — skip auto-resume for this first message.
         # Flag is only cleared after a successful run so retries keep the intent.
-        force_new = bool(context.user_data.get("force_new_session"))
+        force_new = bool(_get_chat_data(context, chat_id, "force_new_session"))
 
         # --- Verbose progress tracking via stream callback ---
         tool_log: List[Dict[str, Any]] = []
@@ -753,16 +773,19 @@ class MessageOrchestrator:
 
             # New session created successfully — clear the one-shot flag
             if force_new:
-                context.user_data["force_new_session"] = False
+                _set_chat_data(context, chat_id, "force_new_session", False)
 
-            context.user_data["claude_session_id"] = claude_response.session_id
+            _set_chat_data(context, chat_id, "claude_session_id", claude_response.session_id)
 
             # Track directory changes
             from .handlers.message import _update_working_directory_from_claude_response
 
+            context.user_data["current_directory"] = current_dir
             _update_working_directory_from_claude_response(
                 claude_response, context, self.settings, user_id
             )
+            _set_chat_data(context, chat_id, "current_directory",
+                           context.user_data.get("current_directory", current_dir))
 
             # Store interaction
             storage = context.bot_data.get("storage")
@@ -928,14 +951,15 @@ class MessageOrchestrator:
             )
             return
 
-        current_dir = context.user_data.get(
-            "current_directory", self.settings.approved_directory
+        chat_id = update.effective_chat.id
+        current_dir = _get_chat_data(
+            context, chat_id, "current_directory", self.settings.approved_directory
         )
-        session_id = context.user_data.get("claude_session_id")
+        session_id = _get_chat_data(context, chat_id, "claude_session_id")
 
         # Check if /new was used — skip auto-resume for this first message.
         # Flag is only cleared after a successful run so retries keep the intent.
-        force_new = bool(context.user_data.get("force_new_session"))
+        force_new = bool(_get_chat_data(context, chat_id, "force_new_session"))
 
         verbose_level = self._get_verbose_level(context)
         tool_log: List[Dict[str, Any]] = []
@@ -955,15 +979,18 @@ class MessageOrchestrator:
             )
 
             if force_new:
-                context.user_data["force_new_session"] = False
+                _set_chat_data(context, chat_id, "force_new_session", False)
 
-            context.user_data["claude_session_id"] = claude_response.session_id
+            _set_chat_data(context, chat_id, "claude_session_id", claude_response.session_id)
 
             from .handlers.message import _update_working_directory_from_claude_response
 
+            context.user_data["current_directory"] = current_dir
             _update_working_directory_from_claude_response(
                 claude_response, context, self.settings, user_id
             )
+            _set_chat_data(context, chat_id, "current_directory",
+                           context.user_data.get("current_directory", current_dir))
 
             from .utils.formatting import ResponseFormatter
 
@@ -1022,14 +1049,15 @@ class MessageOrchestrator:
                 )
                 return
 
-            current_dir = context.user_data.get(
-                "current_directory", self.settings.approved_directory
+            chat_id = update.effective_chat.id
+            current_dir = _get_chat_data(
+                context, chat_id, "current_directory", self.settings.approved_directory
             )
-            session_id = context.user_data.get("claude_session_id")
+            session_id = _get_chat_data(context, chat_id, "claude_session_id")
 
             # Check if /new was used — skip auto-resume for this first message.
             # Flag is only cleared after a successful run so retries keep the intent.
-            force_new = bool(context.user_data.get("force_new_session"))
+            force_new = bool(_get_chat_data(context, chat_id, "force_new_session"))
 
             verbose_level = self._get_verbose_level(context)
             tool_log: List[Dict[str, Any]] = []
@@ -1051,9 +1079,9 @@ class MessageOrchestrator:
                 heartbeat.cancel()
 
             if force_new:
-                context.user_data["force_new_session"] = False
+                _set_chat_data(context, chat_id, "force_new_session", False)
 
-            context.user_data["claude_session_id"] = claude_response.session_id
+            _set_chat_data(context, chat_id, "claude_session_id", claude_response.session_id)
 
             from .utils.formatting import ResponseFormatter
 
@@ -1092,7 +1120,8 @@ class MessageOrchestrator:
         """
         args = update.message.text.split()[1:] if update.message.text else []
         base = self.settings.approved_directory
-        current_dir = context.user_data.get("current_directory", base)
+        chat_id = update.effective_chat.id
+        current_dir = _get_chat_data(context, chat_id, "current_directory", base)
 
         if args:
             # Switch to named repo
@@ -1105,7 +1134,7 @@ class MessageOrchestrator:
                 )
                 return
 
-            context.user_data["current_directory"] = target_path
+            _set_chat_data(context, chat_id, "current_directory", target_path)
 
             # Try to find a resumable session
             claude_integration = context.bot_data.get("claude_integration")
@@ -1116,7 +1145,7 @@ class MessageOrchestrator:
                 )
                 if existing:
                     session_id = existing.session_id
-            context.user_data["claude_session_id"] = session_id
+            _set_chat_data(context, chat_id, "claude_session_id", session_id)
 
             is_git = (target_path / ".git").is_dir()
             git_badge = " (git)" if is_git else ""
@@ -1198,7 +1227,8 @@ class MessageOrchestrator:
             )
             return
 
-        context.user_data["current_directory"] = new_path
+        chat_id = update.effective_chat.id
+        _set_chat_data(context, chat_id, "current_directory", new_path)
 
         # Look for a resumable session instead of always clearing
         claude_integration = context.bot_data.get("claude_integration")
@@ -1209,7 +1239,7 @@ class MessageOrchestrator:
             )
             if existing:
                 session_id = existing.session_id
-        context.user_data["claude_session_id"] = session_id
+        _set_chat_data(context, chat_id, "claude_session_id", session_id)
 
         is_git = (new_path / ".git").is_dir()
         git_badge = " (git)" if is_git else ""
