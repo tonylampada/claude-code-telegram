@@ -53,7 +53,7 @@ def _save_chat_data(data: Dict[str, Any]) -> None:
         )
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
+                json.dump(data, f, indent=2, ensure_ascii=False, default=str)
             os.replace(tmp, str(_CHAT_DATA_PATH))
         except BaseException:
             os.unlink(tmp)
