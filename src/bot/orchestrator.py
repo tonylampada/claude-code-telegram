@@ -100,8 +100,8 @@ def _tool_icon(name: str) -> str:
 
 # Model aliases for /model command
 MODEL_ALIASES: Dict[str, str] = {
-    "sonnet": "claude-sonnet-4-20250514",
-    "opus": "claude-opus-4-20250514",
+    "sonnet": "claude-sonnet-4-6",
+    "opus": "claude-opus-4-6",
     "haiku": "claude-haiku-4-5-20251001",
 }
 
