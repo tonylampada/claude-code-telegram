@@ -98,6 +98,14 @@ def _tool_icon(name: str) -> str:
     return _TOOL_ICONS.get(name, "\U0001f527")
 
 
+# Model aliases for /model command
+MODEL_ALIASES: Dict[str, str] = {
+    "sonnet": "claude-sonnet-4-20250514",
+    "opus": "claude-opus-4-20250514",
+    "haiku": "claude-haiku-4-5-20251001",
+}
+
+
 def _chat_key(chat_id: int, key: str) -> str:
     """Return a user_data key namespaced by chat_id."""
     return f"chat:{chat_id}:{key}"
@@ -306,6 +314,7 @@ class MessageOrchestrator:
             ("new", self.agentic_new),
             ("status", self.agentic_status),
             ("verbose", self.agentic_verbose),
+            ("model", self.agentic_model),
             ("repo", self.agentic_repo),
         ]
         if self.settings.enable_project_threads:
@@ -403,6 +412,7 @@ class MessageOrchestrator:
                 BotCommand("new", "Start a fresh session"),
                 BotCommand("status", "Show session status"),
                 BotCommand("verbose", "Set output verbosity (0/1/2)"),
+                BotCommand("model", "Set Claude model (sonnet/opus/haiku)"),
                 BotCommand("repo", "List repos / switch workspace"),
             ]
             if self.settings.enable_project_threads:
@@ -564,6 +574,57 @@ class MessageOrchestrator:
         labels = {0: "quiet", 1: "normal", 2: "detailed"}
         await update.message.reply_text(
             f"Verbosity set to <b>{level}</b> ({labels[level]})",
+            parse_mode="HTML",
+        )
+
+    def _get_model(
+        self, context: ContextTypes.DEFAULT_TYPE, chat_id: int
+    ) -> Optional[str]:
+        """Return effective model: per-chat override, settings default, or None."""
+        override = _get_chat_data(context, chat_id, "claude_model")
+        if override:
+            return str(override)
+        default = self.settings.claude_model
+        if default:
+            return default
+        return None
+
+    async def agentic_model(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Set Claude model: /model [name]."""
+        chat_id = update.effective_chat.id
+        args = update.message.text.split()[1:] if update.message.text else []
+
+        if not args:
+            current = _get_chat_data(context, chat_id, "claude_model")
+            display = current or self.settings.claude_model or "(default)"
+            alias_list = "\n".join(
+                f"  <code>{alias}</code> → {model_id}"
+                for alias, model_id in MODEL_ALIASES.items()
+            )
+            await update.message.reply_text(
+                f"Model: <b>{escape_html(display)}</b>\n\n"
+                f"Usage: <code>/model &lt;name&gt;</code>\n\n"
+                f"Aliases:\n{alias_list}\n\n"
+                "You can also pass a full model ID.",
+                parse_mode="HTML",
+            )
+            return
+
+        name = args[0].lower().strip()
+        model_id = MODEL_ALIASES.get(name, name)
+
+        _set_chat_data(context, chat_id, "claude_model", model_id)
+
+        # Find alias label if applicable
+        alias_label = next(
+            (alias for alias, mid in MODEL_ALIASES.items() if mid == model_id), None
+        )
+        display = f"{alias_label} ({model_id})" if alias_label else model_id
+
+        await update.message.reply_text(
+            f"Model set to <b>{escape_html(display)}</b> for this chat.",
             parse_mode="HTML",
         )
 
@@ -760,6 +821,8 @@ class MessageOrchestrator:
         # Independent typing heartbeat — stays alive even with no stream events
         heartbeat = self._start_typing_heartbeat(chat)
 
+        model = self._get_model(context, chat_id)
+
         success = True
         try:
             claude_response = await claude_integration.run_command(
@@ -769,6 +832,7 @@ class MessageOrchestrator:
                 session_id=session_id,
                 on_stream=on_stream,
                 force_new=force_new,
+                model=model,
             )
 
             # New session created successfully — clear the one-shot flag
@@ -967,6 +1031,8 @@ class MessageOrchestrator:
             verbose_level, progress_msg, tool_log, time.time()
         )
 
+        model = self._get_model(context, chat_id)
+
         heartbeat = self._start_typing_heartbeat(chat)
         try:
             claude_response = await claude_integration.run_command(
@@ -976,6 +1042,7 @@ class MessageOrchestrator:
                 session_id=session_id,
                 on_stream=on_stream,
                 force_new=force_new,
+                model=model,
             )
 
             if force_new:
@@ -1065,6 +1132,8 @@ class MessageOrchestrator:
                 verbose_level, progress_msg, tool_log, time.time()
             )
 
+            model = self._get_model(context, chat_id)
+
             heartbeat = self._start_typing_heartbeat(chat)
             try:
                 claude_response = await claude_integration.run_command(
@@ -1074,6 +1143,7 @@ class MessageOrchestrator:
                     session_id=session_id,
                     on_stream=on_stream,
                     force_new=force_new,
+                    model=model,
                 )
             finally:
                 heartbeat.cancel()
