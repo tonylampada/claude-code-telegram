@@ -6,7 +6,10 @@ classic mode, delegates to existing full-featured handlers.
 """
 
 import asyncio
+import json
+import os
 import re
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -29,6 +32,35 @@ from ..projects import PrivateTopicsUnavailableError
 from .utils.html_format import escape_html
 
 logger = structlog.get_logger()
+
+# --- Persistent chat_data storage ---
+_CHAT_DATA_PATH = Path(__file__).resolve().parents[2] / "chat_data.json"
+
+
+def _load_chat_data() -> Dict[str, Any]:
+    """Read chat data from JSON file. Returns empty dict on missing/error."""
+    try:
+        return json.loads(_CHAT_DATA_PATH.read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return {}
+
+
+def _save_chat_data(data: Dict[str, Any]) -> None:
+    """Write chat data to JSON file atomically (write tmp + rename)."""
+    try:
+        fd, tmp = tempfile.mkstemp(
+            dir=str(_CHAT_DATA_PATH.parent), suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+            os.replace(tmp, str(_CHAT_DATA_PATH))
+        except BaseException:
+            os.unlink(tmp)
+            raise
+    except OSError:
+        logger.warning("chat_data_save_failed", path=str(_CHAT_DATA_PATH))
+
 
 # Patterns that look like secrets/credentials in CLI arguments
 _SECRET_PATTERNS: List[re.Pattern[str]] = [
@@ -112,13 +144,28 @@ def _chat_key(chat_id: int, key: str) -> str:
 
 
 def _get_chat_data(context: ContextTypes.DEFAULT_TYPE, chat_id: int, key: str, default: Any = None) -> Any:
-    """Read a per-chat value from user_data."""
-    return context.user_data.get(_chat_key(chat_id, key), default)
+    """Read a per-chat value, falling back to persistent JSON file."""
+    ck = _chat_key(chat_id, key)
+    value = context.user_data.get(ck)
+    if value is not None:
+        return value
+    # Fall back to persisted data
+    persisted = _load_chat_data()
+    value = persisted.get(ck)
+    if value is not None:
+        context.user_data[ck] = value  # cache in memory
+        return value
+    return default
 
 
 def _set_chat_data(context: ContextTypes.DEFAULT_TYPE, chat_id: int, key: str, value: Any) -> None:
-    """Write a per-chat value into user_data."""
-    context.user_data[_chat_key(chat_id, key)] = value
+    """Write a per-chat value into user_data and persist to JSON file."""
+    ck = _chat_key(chat_id, key)
+    context.user_data[ck] = value
+    # Persist to disk
+    data = _load_chat_data()
+    data[ck] = value
+    _save_chat_data(data)
 
 
 class MessageOrchestrator:
