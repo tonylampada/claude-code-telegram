@@ -148,11 +148,18 @@ def _get_chat_data(context: ContextTypes.DEFAULT_TYPE, chat_id: int, key: str, d
     ck = _chat_key(chat_id, key)
     value = context.user_data.get(ck)
     if value is not None:
+        # Ensure path keys are always returned as Path objects (JSON round-trip stores them as str)
+        if key == "current_directory" and isinstance(value, str):
+            value = Path(value)
+            context.user_data[ck] = value
         return value
     # Fall back to persisted data
     persisted = _load_chat_data()
     value = persisted.get(ck)
     if value is not None:
+        # Ensure path keys are always returned as Path objects (JSON round-trip stores them as str)
+        if key == "current_directory" and isinstance(value, str):
+            value = Path(value)
         context.user_data[ck] = value  # cache in memory
         return value
     return default
@@ -1238,7 +1245,7 @@ class MessageOrchestrator:
         args = update.message.text.split()[1:] if update.message.text else []
         base = self.settings.approved_directory
         chat_id = update.effective_chat.id
-        current_dir = _get_chat_data(context, chat_id, "current_directory", base)
+        current_dir = Path(_get_chat_data(context, chat_id, "current_directory", base))
 
         if args:
             # Switch to named repo
