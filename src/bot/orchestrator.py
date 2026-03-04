@@ -29,6 +29,7 @@ from ..claude.exceptions import ClaudeToolValidationError
 from ..claude.sdk_integration import StreamUpdate
 from ..config.settings import Settings
 from ..projects import PrivateTopicsUnavailableError
+from .skills import SkillsManager
 from .utils.html_format import escape_html
 
 logger = structlog.get_logger()
@@ -181,6 +182,7 @@ class MessageOrchestrator:
     def __init__(self, settings: Settings, deps: Dict[str, Any]):
         self.settings = settings
         self.deps = deps
+        self.skills_manager = SkillsManager()
 
     def _inject_deps(self, handler: Callable) -> Callable:  # type: ignore[type-arg]
         """Wrap handler to inject dependencies into context.bot_data."""
@@ -370,12 +372,22 @@ class MessageOrchestrator:
             ("verbose", self.agentic_verbose),
             ("model", self.agentic_model),
             ("repo", self.agentic_repo),
+            ("skills", self.agentic_skills),
         ]
         if self.settings.enable_project_threads:
             handlers.append(("sync_threads", command.sync_threads))
 
         for cmd, handler in handlers:
             app.add_handler(CommandHandler(cmd, self._inject_deps(handler)))
+
+        # Unknown commands -> check if skill, otherwise show error
+        app.add_handler(
+            MessageHandler(
+                filters.COMMAND,
+                self._inject_deps(self.agentic_unknown_command),
+            ),
+            group=5,
+        )
 
         # Text messages -> Claude
         app.add_handler(
@@ -468,6 +480,7 @@ class MessageOrchestrator:
                 BotCommand("verbose", "Set output verbosity (0/1/2)"),
                 BotCommand("model", "Set Claude model (sonnet/opus/haiku)"),
                 BotCommand("repo", "List repos / switch workspace"),
+                BotCommand("skills", "List available skills"),
             ]
             if self.settings.enable_project_threads:
                 commands.append(BotCommand("sync_threads", "Sync project topics"))
@@ -555,8 +568,10 @@ class MessageOrchestrator:
         """Reset session, one-line confirmation."""
         chat_id = update.effective_chat.id
         _set_chat_data(context, chat_id, "claude_session_id", None)
+        _set_chat_data(context, chat_id, "active_skill_name", None)
         context.user_data["session_started"] = True
         _set_chat_data(context, chat_id, "force_new_session", True)
+        self.skills_manager.clear_cache()
 
         await update.message.reply_text("Session reset. What's next?")
 
@@ -877,6 +892,14 @@ class MessageOrchestrator:
 
         model = self._get_model(context, chat_id)
 
+        # Get active skill if any
+        skill_name = _get_chat_data(context, chat_id, "active_skill_name")
+        skill_prompt = (
+            self.skills_manager.get_skill(skill_name, current_dir)
+            if skill_name
+            else None
+        )
+
         success = True
         try:
             claude_response = await claude_integration.run_command(
@@ -887,6 +910,7 @@ class MessageOrchestrator:
                 on_stream=on_stream,
                 force_new=force_new,
                 model=model,
+                skill_prompt=skill_prompt,
             )
 
             # New session created successfully — clear the one-shot flag
@@ -1087,6 +1111,14 @@ class MessageOrchestrator:
 
         model = self._get_model(context, chat_id)
 
+        # Get active skill if any
+        skill_name = _get_chat_data(context, chat_id, "active_skill_name")
+        skill_prompt = (
+            self.skills_manager.get_skill(skill_name, current_dir)
+            if skill_name
+            else None
+        )
+
         heartbeat = self._start_typing_heartbeat(chat)
         try:
             claude_response = await claude_integration.run_command(
@@ -1097,6 +1129,7 @@ class MessageOrchestrator:
                 on_stream=on_stream,
                 force_new=force_new,
                 model=model,
+                skill_prompt=skill_prompt,
             )
 
             if force_new:
@@ -1188,6 +1221,14 @@ class MessageOrchestrator:
 
             model = self._get_model(context, chat_id)
 
+            # Get active skill if any
+            skill_name = _get_chat_data(context, chat_id, "active_skill_name")
+            skill_prompt = (
+                self.skills_manager.get_skill(skill_name, current_dir)
+                if skill_name
+                else None
+            )
+
             heartbeat = self._start_typing_heartbeat(chat)
             try:
                 claude_response = await claude_integration.run_command(
@@ -1198,6 +1239,7 @@ class MessageOrchestrator:
                     on_stream=on_stream,
                     force_new=force_new,
                     model=model,
+                    skill_prompt=skill_prompt,
                 )
             finally:
                 heartbeat.cancel()
@@ -1234,6 +1276,104 @@ class MessageOrchestrator:
                 "Claude photo processing failed", error=str(e), user_id=user_id
             )
 
+    async def agentic_skills(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """List available skills."""
+        chat_id = update.effective_chat.id
+        current_dir = _get_chat_data(
+            context, chat_id, "current_directory", self.settings.approved_directory
+        )
+        skills = self.skills_manager.list_skills(current_dir)
+        active = _get_chat_data(context, chat_id, "active_skill_name")
+
+        if not skills:
+            await update.message.reply_text(
+                "No skills found.\n\n"
+                "Add <code>.md</code> files to:\n"
+                "• <code>~/.claude/skills/</code> (global)\n"
+                "• <code>.claude/skills/</code> in project",
+                parse_mode="HTML",
+            )
+            return
+
+        lines = ["<b>Available Skills:</b>\n"]
+        for name, desc in sorted(skills.items()):
+            marker = " ◀ active" if name == active else ""
+            lines.append(
+                f"<code>/{escape_html(name)}</code> — {escape_html(desc)}{marker}"
+            )
+        await update.message.reply_text("\n".join(lines), parse_mode="HTML")
+
+    async def agentic_unknown_command(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Handle unknown commands — check if they match a skill."""
+        text = update.message.text or ""
+        if not text.startswith("/"):
+            return
+
+        # Strip bot username suffix (e.g. /skill@botname)
+        parts = text[1:].split(maxsplit=1)
+        command_name = parts[0].split("@")[0].lower()
+        command_args = parts[1] if len(parts) > 1 else ""
+
+        chat_id = update.effective_chat.id
+        current_dir = _get_chat_data(
+            context, chat_id, "current_directory", self.settings.approved_directory
+        )
+        skill_content = self.skills_manager.get_skill(command_name, current_dir)
+
+        if skill_content:
+            # Activate skill → reset session
+            _set_chat_data(context, chat_id, "claude_session_id", None)
+            _set_chat_data(context, chat_id, "active_skill_name", command_name)
+            _set_chat_data(context, chat_id, "force_new_session", True)
+            context.user_data["session_started"] = True
+
+            logger.info(
+                "Skill activated",
+                skill_name=command_name,
+                user_id=update.effective_user.id,
+                has_args=bool(command_args),
+            )
+
+            if command_args:
+                # Run immediately with args as first prompt
+                await update.message.reply_text(
+                    f"🎯 Skill <b>{escape_html(command_name)}</b> activated.",
+                    parse_mode="HTML",
+                )
+                # Reuse agentic_text flow by overwriting message text
+                update.message.text = command_args
+                await self.agentic_text(update, context)
+            else:
+                await update.message.reply_text(
+                    f"🎯 Skill <b>{escape_html(command_name)}</b> activated.\n\n"
+                    f"What would you like me to do?",
+                    parse_mode="HTML",
+                )
+        else:
+            # Unknown command — show available skills
+            skills = self.skills_manager.list_skills(current_dir)
+            if skills:
+                skill_lines = "\n".join(
+                    f"  <code>/{escape_html(n)}</code> — {escape_html(d[:80])}"
+                    for n, d in sorted(skills.items())
+                )
+                msg = (
+                    f"Unknown command: <code>/{escape_html(command_name)}</code>\n\n"
+                    f"<b>Available skills:</b>\n{skill_lines}"
+                )
+            else:
+                msg = (
+                    f"Unknown command: <code>/{escape_html(command_name)}</code>\n\n"
+                    f"No skills available. Add <code>.md</code> files to "
+                    f"<code>~/.claude/skills/</code> or "
+                    f"<code>.claude/skills/</code> in project."
+                )
+            await update.message.reply_text(msg, parse_mode="HTML")
+
     async def agentic_repo(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
@@ -1259,6 +1399,8 @@ class MessageOrchestrator:
                 return
 
             _set_chat_data(context, chat_id, "current_directory", target_path)
+            _set_chat_data(context, chat_id, "active_skill_name", None)
+            self.skills_manager.clear_cache()
 
             # Try to find a resumable session
             claude_integration = context.bot_data.get("claude_integration")
@@ -1353,6 +1495,8 @@ class MessageOrchestrator:
 
         chat_id = update.effective_chat.id
         _set_chat_data(context, chat_id, "current_directory", new_path)
+        _set_chat_data(context, chat_id, "active_skill_name", None)
+        self.skills_manager.clear_cache()
 
         # Look for a resumable session instead of always clearing
         claude_integration = context.bot_data.get("claude_integration")
