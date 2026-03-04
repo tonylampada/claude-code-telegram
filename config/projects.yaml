@@ -1,0 +1,10 @@
+projects:
+  - slug: claudete
+    name: Claudete
+    path: claudete
+    enabled: true
+
+  - slug: claudete-manager
+    name: Claudete Manager
+    path: claudete_manager
+    enabled: true

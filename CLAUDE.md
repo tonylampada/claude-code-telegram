@@ -9,6 +9,9 @@ Telegram bot providing remote access to Claude Code. Python 3.10+, built with Po
 ## Commands
 
 ```bash
+# Restart the bot (after code changes)
+bash start.sh         # Reloads systemd daemon and restarts claude-telegram-bot service
+
 make dev              # Install all deps (including dev)
 make install          # Production deps only
 make run              # Run the bot
