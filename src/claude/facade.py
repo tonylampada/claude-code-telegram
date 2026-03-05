@@ -405,14 +405,21 @@ class ClaudeIntegration:
                 "LS",
                 "Task",
                 "TaskOutput",
+                "TaskStop",
                 "MultiEdit",
                 "NotebookRead",
                 "NotebookEdit",
                 "WebFetch",
+                "WebSearch",
                 "TodoRead",
                 "TodoWrite",
-                "WebSearch",
+                "Agent",
                 "Skill",
+                "ToolSearch",
+                "AskUserQuestion",
+                "EnterPlanMode",
+                "ExitPlanMode",
+                "EnterWorktree",
             ]
             merged_tools = list(
                 dict.fromkeys(current_tools + blocked_tools)
