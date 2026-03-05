@@ -84,38 +84,9 @@ class Settings(BaseSettings):
     claude_max_cost_per_user: float = Field(
         DEFAULT_CLAUDE_MAX_COST_PER_USER, description="Max cost per user"
     )
-    # NOTE: When changing this list, also update docs/tools.md,
-    # docs/configuration.md, .env.example,
-    # src/claude/facade.py (_get_admin_instructions),
-    # and src/bot/orchestrator.py (_TOOL_ICONS).
     claude_allowed_tools: Optional[List[str]] = Field(
-        default=[
-            "Read",
-            "Write",
-            "Edit",
-            "Bash",
-            "Glob",
-            "Grep",
-            "LS",
-            "Task",
-            "TaskOutput",
-            "TaskStop",
-            "MultiEdit",
-            "NotebookRead",
-            "NotebookEdit",
-            "WebFetch",
-            "WebSearch",
-            "TodoRead",
-            "TodoWrite",
-            "Agent",
-            "Skill",
-            "ToolSearch",
-            "AskUserQuestion",
-            "EnterPlanMode",
-            "ExitPlanMode",
-            "EnterWorktree",
-        ],
-        description="List of allowed Claude tools",
+        default=None,
+        description="List of allowed Claude tools (None = allow all)",
     )
     claude_disallowed_tools: Optional[List[str]] = Field(
         default=[],

@@ -210,7 +210,7 @@ class ClaudeIntegration:
                         f"• Try rephrasing your request to use different approaches\n"
                         f"• Check what tools are currently available with `/status`\n\n"
                         f"**Currently allowed tools:**\n"
-                        f"{', '.join(f'`{t}`' for t in self.config.claude_allowed_tools or [])}"
+                        f"{', '.join(f'`{t}`' for t in self.config.claude_allowed_tools) if self.config.claude_allowed_tools else 'All tools allowed'}"
                     )
                 else:
                     response.content = (
@@ -388,71 +388,32 @@ class ClaudeIntegration:
 
     def _get_admin_instructions(self, blocked_tools: List[str]) -> str:
         """Generate admin instructions for enabling blocked tools."""
-        instructions = []
+        if not blocked_tools:
+            return ""
 
-        # Check if settings file exists
-        settings_file = Path(".env")
+        instructions = ["**For Administrators:**", ""]
 
-        if blocked_tools:
-            # Get current allowed tools and create merged list without duplicates
-            current_tools = [
-                "Read",
-                "Write",
-                "Edit",
-                "Bash",
-                "Glob",
-                "Grep",
-                "LS",
-                "Task",
-                "TaskOutput",
-                "TaskStop",
-                "MultiEdit",
-                "NotebookRead",
-                "NotebookEdit",
-                "WebFetch",
-                "WebSearch",
-                "TodoRead",
-                "TodoWrite",
-                "Agent",
-                "Skill",
-                "ToolSearch",
-                "AskUserQuestion",
-                "EnterPlanMode",
-                "ExitPlanMode",
-                "EnterWorktree",
-            ]
-            merged_tools = list(
-                dict.fromkeys(current_tools + blocked_tools)
-            )  # Remove duplicates while preserving order
-            merged_tools_str = ",".join(merged_tools)
-            merged_tools_py = ", ".join(f'"{tool}"' for tool in merged_tools)
-
-            instructions.append("**For Administrators:**")
-            instructions.append("")
-
-            if settings_file.exists():
-                instructions.append(
-                    "To enable these tools, add them to your `.env` file:"
-                )
-                instructions.append("```")
-                instructions.append(f'CLAUDE_ALLOWED_TOOLS="{merged_tools_str}"')
-                instructions.append("```")
-            else:
-                instructions.append("To enable these tools:")
-                instructions.append("1. Create a `.env` file in your project root")
-                instructions.append("2. Add the following line:")
-                instructions.append("```")
-                instructions.append(f'CLAUDE_ALLOWED_TOOLS="{merged_tools_str}"')
-                instructions.append("```")
-
-            instructions.append("")
-            instructions.append("Or modify the default in `src/config/settings.py`:")
-            instructions.append("```python")
-            instructions.append("claude_allowed_tools: Optional[List[str]] = Field(")
-            instructions.append(f"    default=[{merged_tools_py}],")
-            instructions.append('    description="List of allowed Claude tools",')
-            instructions.append(")")
+        current_allowed = self.config.claude_allowed_tools
+        if current_allowed:
+            # User has an explicit allowlist — suggest adding blocked tools
+            merged = list(dict.fromkeys(current_allowed + blocked_tools))
+            merged_str = ",".join(merged)
+            instructions.append(
+                "Add these tools to `CLAUDE_ALLOWED_TOOLS` in your `.env`:"
+            )
             instructions.append("```")
+            instructions.append(f"CLAUDE_ALLOWED_TOOLS={merged_str}")
+            instructions.append("```")
+            instructions.append("")
+            instructions.append(
+                "Or remove `CLAUDE_ALLOWED_TOOLS` entirely to allow all tools."
+            )
+        else:
+            # No allowlist — tools shouldn't be blocked, but just in case
+            instructions.append(
+                "Remove `CLAUDE_ALLOWED_TOOLS` from `.env` to allow all tools, "
+                "or use `CLAUDE_DISALLOWED_TOOLS` to block specific tools."
+            )
 
         return "\n".join(instructions)
 
