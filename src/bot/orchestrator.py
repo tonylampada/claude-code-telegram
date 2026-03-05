@@ -123,6 +123,7 @@ _TOOL_ICONS: Dict[str, str] = {
     "NotebookEdit": "\U0001f4d3",
     "TodoRead": "\u2611\ufe0f",
     "TodoWrite": "\u2611\ufe0f",
+    "Skill": "\U0001f3af",
 }
 
 
@@ -381,12 +382,14 @@ class MessageOrchestrator:
             app.add_handler(CommandHandler(cmd, self._inject_deps(handler)))
 
         # Unknown commands -> check if skill, otherwise show error
+        # Must be in default group (0) so CommandHandlers above take priority;
+        # within the same group, the first matching handler wins, and
+        # CommandHandler matches before this catch-all MessageHandler.
         app.add_handler(
             MessageHandler(
                 filters.COMMAND,
                 self._inject_deps(self.agentic_unknown_command),
             ),
-            group=5,
         )
 
         # Text messages -> Claude
@@ -892,14 +895,6 @@ class MessageOrchestrator:
 
         model = self._get_model(context, chat_id)
 
-        # Get active skill if any
-        skill_name = _get_chat_data(context, chat_id, "active_skill_name")
-        skill_prompt = (
-            self.skills_manager.get_skill(skill_name, current_dir)
-            if skill_name
-            else None
-        )
-
         success = True
         try:
             claude_response = await claude_integration.run_command(
@@ -910,7 +905,6 @@ class MessageOrchestrator:
                 on_stream=on_stream,
                 force_new=force_new,
                 model=model,
-                skill_prompt=skill_prompt,
             )
 
             # New session created successfully — clear the one-shot flag
@@ -1111,14 +1105,6 @@ class MessageOrchestrator:
 
         model = self._get_model(context, chat_id)
 
-        # Get active skill if any
-        skill_name = _get_chat_data(context, chat_id, "active_skill_name")
-        skill_prompt = (
-            self.skills_manager.get_skill(skill_name, current_dir)
-            if skill_name
-            else None
-        )
-
         heartbeat = self._start_typing_heartbeat(chat)
         try:
             claude_response = await claude_integration.run_command(
@@ -1129,7 +1115,6 @@ class MessageOrchestrator:
                 on_stream=on_stream,
                 force_new=force_new,
                 model=model,
-                skill_prompt=skill_prompt,
             )
 
             if force_new:
@@ -1221,14 +1206,6 @@ class MessageOrchestrator:
 
             model = self._get_model(context, chat_id)
 
-            # Get active skill if any
-            skill_name = _get_chat_data(context, chat_id, "active_skill_name")
-            skill_prompt = (
-                self.skills_manager.get_skill(skill_name, current_dir)
-                if skill_name
-                else None
-            )
-
             heartbeat = self._start_typing_heartbeat(chat)
             try:
                 claude_response = await claude_integration.run_command(
@@ -1239,7 +1216,6 @@ class MessageOrchestrator:
                     on_stream=on_stream,
                     force_new=force_new,
                     model=model,
-                    skill_prompt=skill_prompt,
                 )
             finally:
                 heartbeat.cancel()

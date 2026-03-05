@@ -414,7 +414,7 @@ class TestClaudeSandboxSettings:
     async def test_system_prompt_set_with_working_directory(
         self, sdk_manager, tmp_path
     ):
-        """Test that system_prompt references the working directory."""
+        """Test that system_prompt uses preset with append containing working dir."""
         captured_options = []
         mock_factory = _mock_client_factory(
             _make_assistant_message("Test response"),
@@ -432,8 +432,13 @@ class TestClaudeSandboxSettings:
 
         assert len(captured_options) == 1
         opts = captured_options[0]
-        assert str(tmp_path) in opts.system_prompt
-        assert "relative paths" in opts.system_prompt.lower()
+        # system_prompt is now a SystemPromptPreset dict, not a plain string
+        assert opts.system_prompt["type"] == "preset"
+        assert opts.system_prompt["preset"] == "claude_code"
+        assert str(tmp_path) in opts.system_prompt["append"]
+        assert "relative paths" in opts.system_prompt["append"].lower()
+        # setting_sources must load user + project settings (skills, CLAUDE.md)
+        assert opts.setting_sources == ["user", "project"]
 
     async def test_disallowed_tools_passed_to_options(self, tmp_path):
         """Test that disallowed_tools from config are passed to ClaudeAgentOptions."""

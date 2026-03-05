@@ -149,40 +149,6 @@ class ClaudeSDKManager:
         else:
             logger.info("No API key provided, using existing Claude CLI authentication")
 
-    def _load_claude_md(self, working_directory: "str | Path") -> str:
-        """Load and combine CLAUDE.md files from home and project directory.
-
-        Follows the same convention as Claude Code CLI:
-        1. ~/.claude/CLAUDE.md  (global user instructions)
-        2. <working_directory>/CLAUDE.md  (project-specific instructions)
-        """
-        working_directory = Path(working_directory)
-        sections = []
-
-        # 1. Global CLAUDE.md from ~/.claude/CLAUDE.md
-        global_claude_md = Path.home() / ".claude" / "CLAUDE.md"
-        if global_claude_md.exists():
-            try:
-                content = global_claude_md.read_text(encoding="utf-8").strip()
-                if content:
-                    sections.append(f"# Global instructions (from ~/.claude/CLAUDE.md)\n\n{content}")
-                    logger.info("Loaded global CLAUDE.md", path=str(global_claude_md))
-            except Exception as e:
-                logger.warning("Failed to read global CLAUDE.md", error=str(e))
-
-        # 2. Project CLAUDE.md from the working directory
-        project_claude_md = working_directory / "CLAUDE.md"
-        if project_claude_md.exists():
-            try:
-                content = project_claude_md.read_text(encoding="utf-8").strip()
-                if content:
-                    sections.append(f"# Project instructions (from CLAUDE.md)\n\n{content}")
-                    logger.info("Loaded project CLAUDE.md", path=str(project_claude_md))
-            except Exception as e:
-                logger.warning("Failed to read project CLAUDE.md", error=str(e))
-
-        return "\n\n".join(sections)
-
     async def execute_command(
         self,
         prompt: str,
@@ -191,7 +157,6 @@ class ClaudeSDKManager:
         continue_session: bool = False,
         stream_callback: Optional[Callable[[StreamUpdate], None]] = None,
         model: Optional[str] = None,
-        skill_prompt: Optional[str] = None,
     ) -> ClaudeResponse:
         """Execute Claude Code command via SDK."""
         start_time = asyncio.get_event_loop().time()
@@ -204,17 +169,14 @@ class ClaudeSDKManager:
         )
 
         try:
-            # Build system prompt: sandbox restriction + CLAUDE.md contents
-            system_prompt_parts = [
+            # Use the Claude Code preset system prompt and append our
+            # sandbox restriction.  The CLI automatically loads CLAUDE.md
+            # files and skills via setting_sources, so we don't need to
+            # inject them manually.
+            append_prompt = (
                 f"All file operations must stay within {working_directory}. "
                 "Use relative paths."
-            ]
-            claude_md_content = self._load_claude_md(working_directory)
-            if claude_md_content:
-                system_prompt_parts.append(claude_md_content)
-            if skill_prompt:
-                system_prompt_parts.append(f"# Active Skill\n\n{skill_prompt}")
-            system_prompt = "\n\n".join(system_prompt_parts)
+            )
 
             # Build Claude Agent options
             cli_path = find_claude_cli(self.config.claude_cli_path)
@@ -230,7 +192,12 @@ class ClaudeSDKManager:
                     "autoAllowBashIfSandboxed": True,
                     "excludedCommands": self.config.sandbox_excluded_commands or [],
                 },
-                system_prompt=system_prompt,
+                system_prompt={
+                    "type": "preset",
+                    "preset": "claude_code",
+                    "append": append_prompt,
+                },
+                setting_sources=["user", "project"],
             )
 
             # Pass MCP server configuration if enabled

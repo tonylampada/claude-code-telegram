@@ -82,8 +82,8 @@ def deps():
     }
 
 
-def test_agentic_registers_5_commands(agentic_settings, deps):
-    """Agentic mode registers start, new, status, verbose, repo commands."""
+def test_agentic_registers_commands(agentic_settings, deps):
+    """Agentic mode registers start, new, status, verbose, model, repo, skills."""
     orchestrator = MessageOrchestrator(agentic_settings, deps)
     app = MagicMock()
     app.add_handler = MagicMock()
@@ -100,12 +100,14 @@ def test_agentic_registers_5_commands(agentic_settings, deps):
     ]
     commands = [h[0][0].commands for h in cmd_handlers]
 
-    assert len(cmd_handlers) == 5
+    assert len(cmd_handlers) == 7
     assert frozenset({"start"}) in commands
     assert frozenset({"new"}) in commands
     assert frozenset({"status"}) in commands
     assert frozenset({"verbose"}) in commands
+    assert frozenset({"model"}) in commands
     assert frozenset({"repo"}) in commands
+    assert frozenset({"skills"}) in commands
 
 
 def test_classic_registers_13_commands(classic_settings, deps):
@@ -148,20 +150,22 @@ def test_agentic_registers_text_document_photo_handlers(agentic_settings, deps):
         if isinstance(call[0][0], CallbackQueryHandler)
     ]
 
-    # 3 message handlers (text, document, photo)
-    assert len(msg_handlers) == 3
+    # 4 message handlers (unknown_command, text, document, photo)
+    assert len(msg_handlers) == 4
     # 1 callback handler (for cd: only)
     assert len(cb_handlers) == 1
 
 
 async def test_agentic_bot_commands(agentic_settings, deps):
-    """Agentic mode returns 5 bot commands."""
+    """Agentic mode returns 7 bot commands."""
     orchestrator = MessageOrchestrator(agentic_settings, deps)
     commands = await orchestrator.get_bot_commands()
 
-    assert len(commands) == 5
+    assert len(commands) == 7
     cmd_names = [c.command for c in commands]
-    assert cmd_names == ["start", "new", "status", "verbose", "repo"]
+    assert cmd_names == [
+        "start", "new", "status", "verbose", "model", "repo", "skills",
+    ]
 
 
 async def test_classic_bot_commands(classic_settings, deps):
@@ -207,15 +211,17 @@ async def test_agentic_new_resets_session(agentic_settings, deps):
     """Agentic /new clears session and sends brief confirmation."""
     orchestrator = MessageOrchestrator(agentic_settings, deps)
 
+    chat_id = 42
     update = MagicMock()
+    update.effective_chat.id = chat_id
     update.message.reply_text = AsyncMock()
 
     context = MagicMock()
-    context.user_data = {"claude_session_id": "old-session-123"}
+    context.user_data = {f"chat:{chat_id}:claude_session_id": "old-session-123"}
 
     await orchestrator.agentic_new(update, context)
 
-    assert context.user_data["claude_session_id"] is None
+    assert context.user_data[f"chat:{chat_id}:claude_session_id"] is None
     update.message.reply_text.assert_called_once_with("Session reset. What's next?")
 
 
@@ -251,8 +257,10 @@ async def test_agentic_text_calls_claude(agentic_settings, deps):
     claude_integration = AsyncMock()
     claude_integration.run_command = AsyncMock(return_value=mock_response)
 
+    chat_id = 42
     update = MagicMock()
     update.effective_user.id = 123
+    update.effective_chat.id = chat_id
     update.message.text = "Help me with this code"
     update.message.message_id = 1
     update.message.chat.send_action = AsyncMock()
@@ -278,8 +286,8 @@ async def test_agentic_text_calls_claude(agentic_settings, deps):
     # Claude was called
     claude_integration.run_command.assert_called_once()
 
-    # Session ID updated
-    assert context.user_data["claude_session_id"] == "session-abc"
+    # Session ID updated (per-chat key)
+    assert context.user_data[f"chat:{chat_id}:claude_session_id"] == "session-abc"
 
     # Progress message deleted
     progress_msg.delete.assert_called_once()
@@ -607,14 +615,17 @@ async def test_thread_mode_loads_and_persists_thread_state(group_thread_settings
     project_threads_manager.guidance_message.return_value = "Use project thread"
     deps["project_threads_manager"] = project_threads_manager
 
+    chat_id = -1001234567890
+    ck = f"chat:{chat_id}:claude_session_id"
+
     async def dummy_handler(update, context):
-        assert context.user_data["claude_session_id"] == "old-session"
-        context.user_data["claude_session_id"] = "new-session"
+        assert context.user_data[ck] == "old-session"
+        context.user_data[ck] = "new-session"
 
     wrapped = orchestrator._inject_deps(dummy_handler)
 
     update = MagicMock()
-    update.effective_chat.id = -1001234567890
+    update.effective_chat.id = chat_id
     update.effective_message.message_thread_id = 777
     update.effective_message.reply_text = AsyncMock()
     update.callback_query = None
@@ -623,7 +634,7 @@ async def test_thread_mode_loads_and_persists_thread_state(group_thread_settings
     context.bot_data = {}
     context.user_data = {
         "thread_state": {
-            "-1001234567890:777": {
+            f"{chat_id}:777": {
                 "current_directory": str(project_path),
                 "claude_session_id": "old-session",
             }
@@ -633,7 +644,7 @@ async def test_thread_mode_loads_and_persists_thread_state(group_thread_settings
     await wrapped(update, context)
 
     assert (
-        context.user_data["thread_state"]["-1001234567890:777"]["claude_session_id"]
+        context.user_data["thread_state"][f"{chat_id}:777"]["claude_session_id"]
         == "new-session"
     )
 
@@ -713,16 +724,17 @@ async def test_private_mode_start_inside_topic_uses_thread_context(
     project_threads_manager.guidance_message.return_value = "Use project topic"
     deps["project_threads_manager"] = project_threads_manager
 
+    chat_id = 12345
     captured = {"dir": None}
 
     async def start_command(update, context):
-        captured["dir"] = context.user_data.get("current_directory")
+        captured["dir"] = context.user_data.get(f"chat:{chat_id}:current_directory")
 
     wrapped = orchestrator._inject_deps(start_command)
 
     update = MagicMock()
     update.effective_chat.type = "private"
-    update.effective_chat.id = 12345
+    update.effective_chat.id = chat_id
     update.effective_message.message_thread_id = 777
     update.effective_message.reply_text = AsyncMock()
     update.callback_query = None
@@ -731,7 +743,7 @@ async def test_private_mode_start_inside_topic_uses_thread_context(
     context.bot_data = {}
     context.user_data = {
         "thread_state": {
-            "12345:777": {
+            f"{chat_id}:777": {
                 "current_directory": str(project_path),
                 "claude_session_id": "old",
             }
@@ -740,7 +752,7 @@ async def test_private_mode_start_inside_topic_uses_thread_context(
 
     await wrapped(update, context)
 
-    project_threads_manager.resolve_project.assert_awaited_once_with(12345, 777)
+    project_threads_manager.resolve_project.assert_awaited_once_with(chat_id, 777)
     assert captured["dir"] == project_path
 
 

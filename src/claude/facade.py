@@ -42,7 +42,6 @@ class ClaudeIntegration:
         on_stream: Optional[Callable[[StreamUpdate], None]] = None,
         force_new: bool = False,
         model: Optional[str] = None,
-        skill_prompt: Optional[str] = None,
     ) -> ClaudeResponse:
         """Run Claude Code command with full integration."""
         logger.info(
@@ -151,7 +150,6 @@ class ClaudeIntegration:
                     continue_session=should_continue,
                     stream_callback=stream_handler,
                     model=model,
-                    skill_prompt=skill_prompt,
                 )
             except Exception as resume_error:
                 # If resume failed (e.g., session expired on Claude's side),
@@ -179,7 +177,6 @@ class ClaudeIntegration:
                         continue_session=False,
                         stream_callback=stream_handler,
                         model=model,
-                        skill_prompt=skill_prompt,
                     )
                 else:
                     raise
@@ -262,7 +259,6 @@ class ClaudeIntegration:
         continue_session: bool = False,
         stream_callback: Optional[Callable] = None,
         model: Optional[str] = None,
-        skill_prompt: Optional[str] = None,
     ) -> ClaudeResponse:
         """Execute command via SDK."""
         return await self.sdk_manager.execute_command(
@@ -272,7 +268,6 @@ class ClaudeIntegration:
             continue_session=continue_session,
             stream_callback=stream_callback,
             model=model,
-            skill_prompt=skill_prompt,
         )
 
     async def _find_resumable_session(
@@ -417,6 +412,7 @@ class ClaudeIntegration:
                 "TodoRead",
                 "TodoWrite",
                 "WebSearch",
+                "Skill",
             ]
             merged_tools = list(
                 dict.fromkeys(current_tools + blocked_tools)
