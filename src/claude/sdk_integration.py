@@ -184,8 +184,11 @@ class ClaudeSDKManager:
                 model=model,
                 max_turns=self.config.claude_max_turns,
                 cwd=str(working_directory),
-                allowed_tools=self.config.claude_allowed_tools,
-                disallowed_tools=self.config.claude_disallowed_tools,
+                allowed_tools=self.config.claude_allowed_tools or [],
+                disallowed_tools=self.config.claude_disallowed_tools or [],
+                permission_mode=(
+                    None if self.config.claude_allowed_tools else "bypassPermissions"
+                ),
                 cli_path=cli_path,
                 sandbox={
                     "enabled": self.config.sandbox_enabled,
