@@ -218,15 +218,14 @@ class ToolMonitor:
             if not file_path:
                 return False, "File path required"
 
-            # Allow read-only access to Telegram attachment files in /tmp
-            is_attachment_read = (
-                tool_name in ("Read", "read_file")
-                and isinstance(file_path, str)
-                and file_path.startswith("/tmp/claude_attachments_")
+            # Allow full read/write access to /tmp
+            is_tmp_path = (
+                isinstance(file_path, str)
+                and file_path.startswith("/tmp/")
             )
 
             # Validate path security
-            if self.security_validator and not is_attachment_read:
+            if self.security_validator and not is_tmp_path:
                 valid, resolved_path, error = self.security_validator.validate_path(
                     file_path, working_directory
                 )
