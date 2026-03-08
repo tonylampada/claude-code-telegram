@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 import structlog
-from telegram import Document, PhotoSize
+from telegram import Audio, Document, PhotoSize, Voice
 
 logger = structlog.get_logger()
 
@@ -37,6 +37,30 @@ async def save_photo(photo: PhotoSize) -> Path:
     filename = f"photo_{uuid.uuid4().hex[:8]}{ext}"
 
     return _write_attachment(filename, image_bytes)
+
+
+async def save_voice(voice: Voice) -> Path:
+    """Download a Telegram voice message to a temp directory.
+
+    Returns the absolute path to the saved file.
+    """
+    file = await voice.get_file()
+    audio_bytes = await file.download_as_bytearray()
+
+    filename = f"voice_{uuid.uuid4().hex[:8]}.ogg"
+    return _write_attachment(filename, audio_bytes)
+
+
+async def save_audio(audio: Audio) -> Path:
+    """Download a Telegram audio file to a temp directory.
+
+    Returns the absolute path to the saved file.
+    """
+    file = await audio.get_file()
+    audio_bytes = await file.download_as_bytearray()
+
+    filename = audio.file_name or f"audio_{uuid.uuid4().hex[:8]}.mp3"
+    return _write_attachment(filename, audio_bytes)
 
 
 async def save_document(document: Document) -> Path:

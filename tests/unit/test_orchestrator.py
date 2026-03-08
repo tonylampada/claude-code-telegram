@@ -150,8 +150,8 @@ def test_agentic_registers_text_document_photo_handlers(agentic_settings, deps):
         if isinstance(call[0][0], CallbackQueryHandler)
     ]
 
-    # 4 message handlers (unknown_command, text, document, photo)
-    assert len(msg_handlers) == 4
+    # 5 message handlers (unknown_command, text, document, photo, voice/audio)
+    assert len(msg_handlers) == 5
     # 1 callback handler (for cd: only)
     assert len(cb_handlers) == 1
 

@@ -415,6 +415,15 @@ class MessageOrchestrator:
             group=10,
         )
 
+        # Voice/audio -> Claude
+        app.add_handler(
+            MessageHandler(
+                filters.VOICE | filters.AUDIO,
+                self._inject_deps(self.agentic_voice),
+            ),
+            group=10,
+        )
+
         # Only cd: callbacks (for project selection), scoped by pattern
         app.add_handler(
             CallbackQueryHandler(
@@ -1136,6 +1145,46 @@ class MessageOrchestrator:
             rel_path = await save_photo(photo)
         except Exception as e:
             await progress_msg.edit_text(f"Failed to save photo: {e}")
+            return
+
+        prompt = build_prompt([rel_path], update.message.caption)
+
+        await self._run_claude_for_attachment(
+            update, context, chat, chat_id, current_dir, prompt, progress_msg
+        )
+
+    async def agentic_voice(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Save voice/audio attachment and forward to Claude with path reference."""
+        chat = update.message.chat
+        await chat.send_action("typing")
+        progress_msg = await update.message.reply_text("Working...")
+
+        claude_integration = context.bot_data.get("claude_integration")
+        if not claude_integration:
+            await progress_msg.edit_text(
+                "Claude integration not available. Check configuration."
+            )
+            return
+
+        chat_id = update.effective_chat.id
+        current_dir = _get_chat_data(
+            context, chat_id, "current_directory", self.settings.approved_directory
+        )
+
+        from .attachments import build_prompt, save_audio, save_voice
+
+        try:
+            if update.message.voice:
+                rel_path = await save_voice(update.message.voice)
+            elif update.message.audio:
+                rel_path = await save_audio(update.message.audio)
+            else:
+                await progress_msg.edit_text("No voice or audio found in message.")
+                return
+        except Exception as e:
+            await progress_msg.edit_text(f"Failed to save audio: {e}")
             return
 
         prompt = build_prompt([rel_path], update.message.caption)
