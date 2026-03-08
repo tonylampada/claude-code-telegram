@@ -767,6 +767,33 @@ class MessageOrchestrator:
         return ""
 
     @staticmethod
+    @staticmethod
+    async def _send_files(update: Update, files: List[Path]) -> None:
+        """Send files to the user via Telegram."""
+        from .attachments import IMAGE_EXTENSIONS
+
+        for file_path in files:
+            try:
+                ext = file_path.suffix.lower()
+                if ext in IMAGE_EXTENSIONS:
+                    await update.message.reply_photo(
+                        photo=open(file_path, "rb"),
+                        reply_to_message_id=update.message.message_id,
+                    )
+                else:
+                    await update.message.reply_document(
+                        document=open(file_path, "rb"),
+                        filename=file_path.name,
+                        reply_to_message_id=update.message.message_id,
+                    )
+            except Exception as e:
+                logger.warning(
+                    "Failed to send file",
+                    path=str(file_path),
+                    error=str(e),
+                )
+
+    @staticmethod
     def _start_typing_heartbeat(
         chat: Any,
         interval: float = 2.0,
@@ -937,13 +964,16 @@ class MessageOrchestrator:
                 except Exception as e:
                     logger.warning("Failed to log interaction", error=str(e))
 
+            # Extract [SendFile: path] tags before formatting
+            from .attachments import extract_send_files
+
+            content, send_files = extract_send_files(claude_response.content)
+
             # Format response (no reply_markup — strip keyboards)
             from .utils.formatting import ResponseFormatter
 
             formatter = ResponseFormatter(self.settings)
-            formatted_messages = formatter.format_claude_response(
-                claude_response.content
-            )
+            formatted_messages = formatter.format_claude_response(content)
 
         except ClaudeToolValidationError as e:
             success = False
@@ -965,6 +995,10 @@ class MessageOrchestrator:
             heartbeat.cancel()
 
         await progress_msg.delete()
+
+        # Send files requested by Claude via [SendFile: path]
+        if success and send_files:
+            await self._send_files(update, send_files)
 
         for i, message in enumerate(formatted_messages):
             if not message.text or not message.text.strip():
@@ -1166,14 +1200,21 @@ class MessageOrchestrator:
                 context.user_data.get("current_directory", current_dir),
             )
 
+            # Extract [SendFile: path] tags before formatting
+            from .attachments import extract_send_files
+
+            content, send_files = extract_send_files(claude_response.content)
+
             from .utils.formatting import ResponseFormatter
 
             formatter = ResponseFormatter(self.settings)
-            formatted_messages = formatter.format_claude_response(
-                claude_response.content
-            )
+            formatted_messages = formatter.format_claude_response(content)
 
             await progress_msg.delete()
+
+            # Send files requested by Claude
+            if send_files:
+                await self._send_files(update, send_files)
 
             for i, message in enumerate(formatted_messages):
                 await update.message.reply_text(

@@ -1,9 +1,11 @@
-"""Save Telegram attachments to disk for Claude Code to read."""
+"""Handle Telegram attachments: save incoming, send outgoing."""
 
+import re
 import tempfile
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import structlog
 from telegram import Document, PhotoSize
@@ -78,6 +80,33 @@ def cleanup_attachments() -> int:
             count += 1
 
     return count
+
+
+# ---------------------------------------------------------------------------
+# Outgoing files: extract [SendFile: path] from Claude's response
+# ---------------------------------------------------------------------------
+
+_SENDFILE_RE = re.compile(r"\[SendFile:\s*(.+?)\]")
+
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+
+
+def extract_send_files(text: str) -> Tuple[str, List[Path]]:
+    """Parse [SendFile: /path] tags from Claude's response.
+
+    Returns (cleaned_text, list_of_paths). The tags are stripped from the text.
+    Only existing files are returned.
+    """
+    paths: List[Path] = []
+    for match in _SENDFILE_RE.finditer(text):
+        p = Path(match.group(1).strip())
+        if p.exists() and p.is_file():
+            paths.append(p)
+        else:
+            logger.warning("SendFile path not found", path=str(p))
+
+    cleaned = _SENDFILE_RE.sub("", text).strip()
+    return cleaned, paths
 
 
 # ---------------------------------------------------------------------------

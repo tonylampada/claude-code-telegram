@@ -180,6 +180,10 @@ class ClaudeSDKManager:
                 "a temporary directory and their paths are listed at the top "
                 "of the message under an [Attachments] section. Use the Read "
                 "tool to access them when needed.\n\n"
+                "To send files back to the user, include "
+                "[SendFile: /absolute/path] in your response. The bot will "
+                "deliver the file via Telegram. Images are sent as photos, "
+                "other files as documents.\n\n"
                 f"All file operations must stay within {working_directory}. "
                 "Use relative paths."
             )

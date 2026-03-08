@@ -62,6 +62,8 @@ Telegram photo/document -> Handler saves to /tmp/claude_attachments_*/
 -> Claude uses Read tool to access the file
 ```
 
+**Sending files to user**: Claude includes `[SendFile: /absolute/path]` in response text. Bot extracts the tag, sends the file via Telegram (`send_photo` for images, `send_document` for others), and strips the tag from the text message.
+
 **Classic mode** (`AGENTIC_MODE=false`): Same middleware chain, but routes through full command/message handlers in `src/bot/handlers/` with 13 commands and inline keyboards.
 
 ### Dependency Injection
