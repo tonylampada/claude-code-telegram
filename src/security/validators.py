@@ -41,53 +41,6 @@ class SecurityValidator:
     ]
 
     # Allowed file extensions for uploads
-    ALLOWED_EXTENSIONS = {
-        ".py",
-        ".js",
-        ".ts",
-        ".jsx",
-        ".tsx",
-        ".java",
-        ".cpp",
-        ".c",
-        ".h",
-        ".hpp",
-        ".cs",
-        ".go",
-        ".rs",
-        ".rb",
-        ".php",
-        ".swift",
-        ".kt",
-        ".md",
-        ".txt",
-        ".json",
-        ".yml",
-        ".yaml",
-        ".toml",
-        ".xml",
-        ".html",
-        ".css",
-        ".scss",
-        ".less",
-        ".sql",
-        ".sh",
-        ".bash",
-        ".zsh",
-        ".fish",
-        ".ps1",
-        ".bat",
-        ".cmd",
-        ".r",
-        ".scala",
-        ".clj",
-        ".hs",
-        ".elm",
-        ".vue",
-        ".svelte",
-        ".lock",
-    }
-
     # Forbidden filenames and patterns
     FORBIDDEN_FILENAMES = {
         ".env",
@@ -253,16 +206,6 @@ class SecurityValidator:
                 )
                 return False, f"File type not allowed: {filename}"
 
-        # Check extension
-        path_obj = Path(filename)
-        ext = path_obj.suffix.lower()
-
-        if ext and ext not in self.ALLOWED_EXTENSIONS:
-            logger.warning(
-                "File extension not allowed", filename=filename, extension=ext
-            )
-            return False, f"File type not allowed: {ext}"
-
         # Check for hidden files (starting with .)
         if filename.startswith(".") and filename not in {".gitignore", ".gitkeep"}:
             logger.warning("Hidden file upload attempt", filename=filename)
@@ -380,7 +323,7 @@ class SecurityValidator:
         """Get summary of security validation rules."""
         return {
             "approved_directory": str(self.approved_directory),
-            "allowed_extensions": sorted(list(self.ALLOWED_EXTENSIONS)),
+            "blocked_file_patterns": len(self.DANGEROUS_FILE_PATTERNS),
             "forbidden_filenames": sorted(list(self.FORBIDDEN_FILENAMES)),
             "dangerous_patterns_count": len(self.DANGEROUS_PATTERNS),
             "dangerous_file_patterns_count": len(self.DANGEROUS_FILE_PATTERNS),

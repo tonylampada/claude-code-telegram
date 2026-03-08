@@ -169,11 +169,17 @@ class ClaudeSDKManager:
         )
 
         try:
-            # Use the Claude Code preset system prompt and append our
-            # sandbox restriction.  The CLI automatically loads CLAUDE.md
-            # files and skills via setting_sources, so we don't need to
-            # inject them manually.
+            # Use the Claude Code preset system prompt and append context
+            # about the Telegram environment.  The CLI automatically loads
+            # CLAUDE.md files and skills via setting_sources, so we don't
+            # need to inject them manually.
             append_prompt = (
+                "This conversation is happening via Telegram. "
+                "The user may send messages with attachments (files, images, "
+                "documents). When attachments are present, they are saved to "
+                "a temporary directory and their paths are listed at the top "
+                "of the message under an [Attachments] section. Use the Read "
+                "tool to access them when needed.\n\n"
                 f"All file operations must stay within {working_directory}. "
                 "Use relative paths."
             )

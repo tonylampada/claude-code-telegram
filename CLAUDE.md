@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Telegram bot providing remote access to Claude Code. Python 3.10+, built with Poetry, using `python-telegram-bot` for Telegram and `claude-agent-sdk` for Claude Code integration.
+Telegram bot providing remote access to Claude Code. Python 3.11+, using `uv` for dependency management and virtualenv (`.venv/`), `python-telegram-bot` for Telegram and `claude-agent-sdk` for Claude Code integration.
 
 ## Commands
 
@@ -12,19 +12,18 @@ Telegram bot providing remote access to Claude Code. Python 3.10+, built with Po
 # Restart the bot (after code changes)
 bash start.sh         # Reloads systemd daemon and restarts claude-telegram-bot service
 
-make dev              # Install all deps (including dev)
-make install          # Production deps only
-make run              # Run the bot
-make run-debug        # Run with debug logging
+# Development uses uv + .venv (NOT poetry run)
+.venv/bin/python -m pytest                              # Run tests
+.venv/bin/python -m pytest tests/unit/test_foo.py -k test_name -v  # Single test
+.venv/bin/python -m mypy src                            # Type checking
+.venv/bin/python -m black src tests                     # Format
+.venv/bin/python -m isort src tests                     # Sort imports
+.venv/bin/python -m flake8 src tests                    # Lint
+
+# Make targets still work but invoke poetry internally
 make test             # Run tests with coverage
 make lint             # Black + isort + flake8 + mypy
 make format           # Auto-format with black + isort
-
-# Run a single test
-poetry run pytest tests/unit/test_config.py -k test_name -v
-
-# Type checking only
-poetry run mypy src
 ```
 
 ## Architecture
@@ -55,6 +54,14 @@ Webhook POST /webhooks/{provider} -> Signature verification -> Deduplication
 -> NotificationService -> Rate-limited Telegram delivery
 ```
 
+**Attachments** (photos, documents):
+
+```
+Telegram photo/document -> Handler saves to /tmp/claude_attachments_*/
+-> Prompt built as: [Attachments]\n- /tmp/.../filename\n\n{caption}
+-> Claude uses Read tool to access the file
+```
+
 **Classic mode** (`AGENTIC_MODE=false`): Same middleware chain, but routes through full command/message handlers in `src/bot/handlers/` with 13 commands and inline keyboards.
 
 ### Dependency Injection
@@ -70,9 +77,10 @@ context.bot_data["security_validator"]
 ### Key Directories
 
 - `src/config/` -- Pydantic Settings v2 config with env detection, feature flags (`features.py`), YAML project loader (`loader.py`)
+- `src/bot/attachments.py` -- Save Telegram attachments (photos, documents) to `/tmp/`, build `[Attachments]` prompt for Claude
 - `src/bot/handlers/` -- Telegram command, message, and callback handlers (classic mode + project thread commands)
 - `src/bot/middleware/` -- Auth, rate limit, security input validation
-- `src/bot/features/` -- Git integration, file handling, quick actions, session export
+- `src/bot/features/` -- Git integration, quick actions, session export
 - `src/bot/orchestrator.py` -- MessageOrchestrator: routes to agentic or classic handlers, project-topic routing
 - `src/claude/` -- Claude integration facade, SDK/CLI managers, session management, tool monitoring
 - `src/projects/` -- Multi-project support: `registry.py` (YAML project config), `thread_manager.py` (Telegram topic sync/routing)
@@ -105,7 +113,7 @@ Multi-project topics: `ENABLE_PROJECT_THREADS` (default false), `PROJECT_THREADS
 
 Output verbosity: `VERBOSE_LEVEL` (default 1, range 0-2). Controls how much of Claude's background activity is shown to the user in real-time. 0 = quiet (only final response, typing indicator still active), 1 = normal (tool names + reasoning snippets shown during execution), 2 = detailed (tool names with input summaries + longer reasoning text). Users can override per-session via `/verbose 0|1|2`. A persistent typing indicator is refreshed every ~2 seconds at all levels.
 
-Feature flags in `src/config/features.py` control: MCP, git integration, file uploads, quick actions, session export, image uploads, conversation mode, agentic mode, API server, scheduler.
+Feature flags in `src/config/features.py` control: MCP, git integration, quick actions, session export, conversation mode, agentic mode, API server, scheduler.
 
 ### DateTime Convention
 

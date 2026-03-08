@@ -1015,7 +1015,7 @@ class MessageOrchestrator:
     async def agentic_document(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
     ) -> None:
-        """Process file upload -> Claude, minimal chrome."""
+        """Save document attachment and forward to Claude with path reference."""
         user_id = update.effective_user.id
         document = update.message.document
 
@@ -1045,41 +1045,6 @@ class MessageOrchestrator:
         await chat.send_action("typing")
         progress_msg = await update.message.reply_text("Working...")
 
-        # Try enhanced file handler, fall back to basic
-        features = context.bot_data.get("features")
-        file_handler = features.get_file_handler() if features else None
-        prompt: Optional[str] = None
-
-        if file_handler:
-            try:
-                processed_file = await file_handler.handle_document_upload(
-                    document,
-                    user_id,
-                    update.message.caption or "Please review this file:",
-                )
-                prompt = processed_file.prompt
-            except Exception:
-                file_handler = None
-
-        if not file_handler:
-            file = await document.get_file()
-            file_bytes = await file.download_as_bytearray()
-            try:
-                content = file_bytes.decode("utf-8")
-                if len(content) > 50000:
-                    content = content[:50000] + "\n... (truncated)"
-                caption = update.message.caption or "Please review this file:"
-                prompt = (
-                    f"{caption}\n\n**File:** `{document.file_name}`\n\n"
-                    f"```\n{content}\n```"
-                )
-            except UnicodeDecodeError:
-                await progress_msg.edit_text(
-                    "Unsupported file format. Must be text-based (UTF-8)."
-                )
-                return
-
-        # Process with Claude
         claude_integration = context.bot_data.get("claude_integration")
         if not claude_integration:
             await progress_msg.edit_text(
@@ -1091,10 +1056,73 @@ class MessageOrchestrator:
         current_dir = _get_chat_data(
             context, chat_id, "current_directory", self.settings.approved_directory
         )
-        session_id = _get_chat_data(context, chat_id, "claude_session_id")
 
-        # Check if /new was used — skip auto-resume for this first message.
-        # Flag is only cleared after a successful run so retries keep the intent.
+        # Save attachment to disk and build prompt with path reference
+        from .attachments import build_prompt, save_document
+
+        try:
+            rel_path = await save_document(document)
+        except Exception as e:
+            await progress_msg.edit_text(f"Failed to save attachment: {e}")
+            return
+
+        prompt = build_prompt([rel_path], update.message.caption)
+
+        await self._run_claude_for_attachment(
+            update, context, chat, chat_id, current_dir, prompt, progress_msg
+        )
+
+    async def agentic_photo(
+        self, update: Update, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        """Save photo attachment and forward to Claude with path reference."""
+        user_id = update.effective_user.id
+
+        chat = update.message.chat
+        await chat.send_action("typing")
+        progress_msg = await update.message.reply_text("Working...")
+
+        claude_integration = context.bot_data.get("claude_integration")
+        if not claude_integration:
+            await progress_msg.edit_text(
+                "Claude integration not available. Check configuration."
+            )
+            return
+
+        chat_id = update.effective_chat.id
+        current_dir = _get_chat_data(
+            context, chat_id, "current_directory", self.settings.approved_directory
+        )
+
+        # Save photo to disk and build prompt with path reference
+        from .attachments import build_prompt, save_photo
+
+        try:
+            photo = update.message.photo[-1]
+            rel_path = await save_photo(photo)
+        except Exception as e:
+            await progress_msg.edit_text(f"Failed to save photo: {e}")
+            return
+
+        prompt = build_prompt([rel_path], update.message.caption)
+
+        await self._run_claude_for_attachment(
+            update, context, chat, chat_id, current_dir, prompt, progress_msg
+        )
+
+    async def _run_claude_for_attachment(
+        self,
+        update: Update,
+        context: ContextTypes.DEFAULT_TYPE,
+        chat: Any,
+        chat_id: int,
+        current_dir: Path,
+        prompt: str,
+        progress_msg: Any,
+    ) -> None:
+        """Shared logic for sending an attachment-based prompt to Claude."""
+        user_id = update.effective_user.id
+        session_id = _get_chat_data(context, chat_id, "claude_session_id")
         force_new = bool(_get_chat_data(context, chat_id, "force_new_session"))
 
         verbose_level = self._get_verbose_level(context)
@@ -1104,6 +1132,7 @@ class MessageOrchestrator:
         )
 
         model = self._get_model(context, chat_id)
+        claude_integration = context.bot_data.get("claude_integration")
 
         heartbeat = self._start_typing_heartbeat(chat)
         try:
@@ -1120,7 +1149,9 @@ class MessageOrchestrator:
             if force_new:
                 _set_chat_data(context, chat_id, "force_new_session", False)
 
-            _set_chat_data(context, chat_id, "claude_session_id", claude_response.session_id)
+            _set_chat_data(
+                context, chat_id, "claude_session_id", claude_response.session_id
+            )
 
             from .handlers.message import _update_working_directory_from_claude_response
 
@@ -1128,8 +1159,12 @@ class MessageOrchestrator:
             _update_working_directory_from_claude_response(
                 claude_response, context, self.settings, user_id
             )
-            _set_chat_data(context, chat_id, "current_directory",
-                           context.user_data.get("current_directory", current_dir))
+            _set_chat_data(
+                context,
+                chat_id,
+                "current_directory",
+                context.user_data.get("current_directory", current_dir),
+            )
 
             from .utils.formatting import ResponseFormatter
 
@@ -1145,101 +1180,9 @@ class MessageOrchestrator:
                     message.text,
                     parse_mode=message.parse_mode,
                     reply_markup=None,
-                    reply_to_message_id=(update.message.message_id if i == 0 else None),
-                )
-                if i < len(formatted_messages) - 1:
-                    await asyncio.sleep(0.5)
-
-        except Exception as e:
-            from .handlers.message import _format_error_message
-
-            await progress_msg.edit_text(_format_error_message(e), parse_mode="HTML")
-            logger.error("Claude file processing failed", error=str(e), user_id=user_id)
-        finally:
-            heartbeat.cancel()
-
-    async def agentic_photo(
-        self, update: Update, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """Process photo -> Claude, minimal chrome."""
-        user_id = update.effective_user.id
-
-        features = context.bot_data.get("features")
-        image_handler = features.get_image_handler() if features else None
-
-        if not image_handler:
-            await update.message.reply_text("Photo processing is not available.")
-            return
-
-        chat = update.message.chat
-        await chat.send_action("typing")
-        progress_msg = await update.message.reply_text("Working...")
-
-        try:
-            photo = update.message.photo[-1]
-            processed_image = await image_handler.process_image(
-                photo, update.message.caption
-            )
-
-            claude_integration = context.bot_data.get("claude_integration")
-            if not claude_integration:
-                await progress_msg.edit_text(
-                    "Claude integration not available. Check configuration."
-                )
-                return
-
-            chat_id = update.effective_chat.id
-            current_dir = _get_chat_data(
-                context, chat_id, "current_directory", self.settings.approved_directory
-            )
-            session_id = _get_chat_data(context, chat_id, "claude_session_id")
-
-            # Check if /new was used — skip auto-resume for this first message.
-            # Flag is only cleared after a successful run so retries keep the intent.
-            force_new = bool(_get_chat_data(context, chat_id, "force_new_session"))
-
-            verbose_level = self._get_verbose_level(context)
-            tool_log: List[Dict[str, Any]] = []
-            on_stream = self._make_stream_callback(
-                verbose_level, progress_msg, tool_log, time.time()
-            )
-
-            model = self._get_model(context, chat_id)
-
-            heartbeat = self._start_typing_heartbeat(chat)
-            try:
-                claude_response = await claude_integration.run_command(
-                    prompt=processed_image.prompt,
-                    working_directory=current_dir,
-                    user_id=user_id,
-                    session_id=session_id,
-                    on_stream=on_stream,
-                    force_new=force_new,
-                    model=model,
-                )
-            finally:
-                heartbeat.cancel()
-
-            if force_new:
-                _set_chat_data(context, chat_id, "force_new_session", False)
-
-            _set_chat_data(context, chat_id, "claude_session_id", claude_response.session_id)
-
-            from .utils.formatting import ResponseFormatter
-
-            formatter = ResponseFormatter(self.settings)
-            formatted_messages = formatter.format_claude_response(
-                claude_response.content
-            )
-
-            await progress_msg.delete()
-
-            for i, message in enumerate(formatted_messages):
-                await update.message.reply_text(
-                    message.text,
-                    parse_mode=message.parse_mode,
-                    reply_markup=None,
-                    reply_to_message_id=(update.message.message_id if i == 0 else None),
+                    reply_to_message_id=(
+                        update.message.message_id if i == 0 else None
+                    ),
                 )
                 if i < len(formatted_messages) - 1:
                     await asyncio.sleep(0.5)
@@ -1249,8 +1192,12 @@ class MessageOrchestrator:
 
             await progress_msg.edit_text(_format_error_message(e), parse_mode="HTML")
             logger.error(
-                "Claude photo processing failed", error=str(e), user_id=user_id
+                "Claude attachment processing failed",
+                error=str(e),
+                user_id=user_id,
             )
+        finally:
+            heartbeat.cancel()
 
     async def agentic_skills(
         self, update: Update, context: ContextTypes.DEFAULT_TYPE
